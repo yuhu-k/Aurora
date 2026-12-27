@@ -412,7 +412,7 @@ impl Store {
         w::image_or_skeleton(ui, t, img, &it.header, t.corner_small());
         let owned = self.owned.contains(&it.app_id);
         let wished = self.is_wishlisted(ctx, it.app_id);
-        let right_w = (rect.width() * 0.28).clamp(170.0, 290.0);
+        let right_w = (rect.width() * 0.34).clamp(190.0, 350.0);
         let mid = Rect::from_min_max(pos2(img.right() + 14.0, rect.top() + 8.0), pos2((rect.right() - right_w - 8.0).max(img.right() + 120.0), rect.bottom() - 4.0));
         let opened = resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked();
         let mut c = ui.new_child(egui::UiBuilder::new().max_rect(mid).layout(Layout::top_down(Align::Min)));
@@ -484,7 +484,7 @@ impl Store {
         b.set_clip_rect(side.intersect(ui.clip_rect()));
         if !owned && !it.coming_soon {
             if let Some(pkg) = it.package_id {
-                let clicked = if side.width() < 215.0 {
+                let clicked = if side.width() < 270.0 {
                     w::icon_button(&mut b, t, icons::CART, t!("Add to cart"), false, 0).clicked()
                 } else {
                     w::button(&mut b, t, Some(icons::CART), t!("Add to cart"), w::Kind::Primary, w::Size::Sm).clicked()
