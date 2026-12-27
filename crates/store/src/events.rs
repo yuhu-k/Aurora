@@ -80,6 +80,7 @@ impl StoreClient {
         let lang = match self.language.as_str() {
             "russian" => "8_0",
             "schinese" => "6_0",
+            "tchinese" => "7_0",
             _ => "0",
         };
         // Saved for an hour: news doesn't change that often.

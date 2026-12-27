@@ -1066,27 +1066,29 @@ impl Store {
     // ---------- price history ----------
 
     /// Remember the prices we see, so there's a history even without IsThereAnyDeal.
-    pub(super) fn log_price(&mut self, id: AppId, cents: u64) {
+    pub(super) fn log_price(&mut self, id: AppId, cents: u64, currency: &str) {
+        if currency.is_empty() {
+            return;
+        }
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-        let entry = self.price_log.entry(id).or_default();
+        let entry = self.price_log.entry(currency.to_string()).or_default().entry(id).or_default();
         if entry.last().is_none_or(|(_, c)| *c != cents) {
             entry.push((now, cents));
             self.price_log_dirty = true;
         }
     }
 
-    pub(super) fn price_history(&mut self, ui: &mut Ui, t: &Theme, id: AppId) {
+    pub(super) fn price_history(&mut self, ui: &mut Ui, t: &Theme, id: AppId, currency: &str) {
         w::section(ui, t, t!("Price history"), None);
         w::card(t).show(ui, |ui| {
             ui.set_width(ui.available_width());
+            let steamdb_url = format!("https://steamdb.info/app/{id}/#pricehistory");
             if self.itad_key.trim().is_empty() {
-                let local = self.price_log.get(&id).cloned().unwrap_or_default();
-                if local.len() >= 2 {
-                    let pts: Vec<(u64, f64)> = local.iter().map(|(t, c)| (*t, *c as f64 / 100.0)).collect();
-                    chart(ui, t, &pts, "");
-                    ui.label(w::text(t!("Prices you've seen in Aurora."), 12.0, t.text_faint));
-                } else {
-                    ui.label(w::text(t!("Add a free IsThereAnyDeal API key in Settings → Store preferences to see this game's full price history and all-time low."), 13.0, t.text_dim));
+                let _ = currency;
+                ui.label(w::text(t!("Add a free IsThereAnyDeal API key in Settings → Store preferences to see this game's full price history and all-time low."), 13.0, t.text_dim));
+                ui.add_space(6.0);
+                if w::button(ui, t, Some(icons::EXTERNAL), t!("View on SteamDB"), w::Kind::Secondary, w::Size::Sm).clicked() {
+                    crate::links::open_http(&steamdb_url);
                 }
                 return;
             }
@@ -1105,7 +1107,12 @@ impl Store {
                 }
                 Some(Ok(h)) => {
                     if let Some((low, when)) = h.low {
-                        ui.label(w::text_semibold(t!("All-time low on Steam: {price} ({date})", price = format!("{low:.2} {}", h.currency), date = ui::date(when)), 14.0, t.play));
+                        let low_text = if h.currency.is_empty() {
+                            format!("{low:.2}")
+                        } else {
+                            model::format_price((low * 100.0).round() as i64, &h.currency)
+                        };
+                        ui.label(w::text_semibold(t!("All-time low on Steam: {price} ({date})", price = low_text, date = ui::date(when)), 14.0, t.play));
                     }
                     let pts: Vec<(u64, f64)> = h.points.iter().map(|p| (p.time, p.price)).collect();
                     if pts.len() >= 2 {
@@ -1115,6 +1122,10 @@ impl Store {
                         ui.label(w::text(t!("Price data:"), 12.0, t.text_faint));
                         if ui.link(w::text("IsThereAnyDeal", 12.0, t.accent)).clicked() {
                             crate::links::open_http(h.url.as_deref().unwrap_or("https://isthereanydeal.com"));
+                        }
+                        ui.label(w::text("·", 12.0, t.text_faint));
+                        if ui.link(w::text("SteamDB", 12.0, t.accent)).clicked() {
+                            crate::links::open_http(&steamdb_url);
                         }
                     });
                 }
@@ -1129,7 +1140,7 @@ fn chart(ui: &mut Ui, t: &Theme, pts: &[(u64, f64)], currency: &str) {
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 170.0), Sense::hover());
     let p = ui.painter();
     p.rect_filled(rect, t.corner_small(), t.raised);
-    let area = rect.shrink2(vec2(44.0, 16.0));
+    let area = rect.shrink2(vec2(52.0, 16.0));
     let (t0, t1) = (pts.first().unwrap().0, std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0).max(pts.last().unwrap().0 + 1));
     let max = pts.iter().map(|x| x.1).fold(0.0, f64::max).max(0.01) * 1.1;
     let x = |time: u64| area.left() + area.width() * ((time - t0) as f32 / (t1 - t0) as f32);
@@ -1150,7 +1161,12 @@ fn chart(ui: &mut Ui, t: &Theme, pts: &[(u64, f64)], currency: &str) {
         let time = t0 + ((hover.x - area.left()) / area.width() * (t1 - t0) as f32).max(0.0) as u64;
         if let Some((_, v)) = pts.iter().rev().find(|(pt, _)| *pt <= time) {
             p.vline(hover.x, area.y_range(), Stroke::new(1.0, t.text_faint));
-            p.text(pos2(hover.x + 6.0, area.top()), Align2::LEFT_TOP, format!("{v:.2} {currency}  ·  {}", ui::date(time)), w::font_semibold(12.0), t.text);
+            let label = if currency.is_empty() {
+                format!("{v:.2}")
+            } else {
+                model::format_price((*v * 100.0).round() as i64, currency)
+            };
+            p.text(pos2(hover.x + 6.0, area.top()), Align2::LEFT_TOP, format!("{label}  ·  {}", ui::date(time)), w::font_semibold(12.0), t.text);
         }
     }
     let _ = Color32::TRANSPARENT;

@@ -1875,6 +1875,7 @@ pub fn currency(code: i32) -> (&'static str, &'static str, bool) {
         21 => ("AUD", "A$ ", false),
         23 => ("CNY", "¥ ", false),
         24 => ("INR", "₹ ", false),
+        30 => ("TWD", "NT$ ", false),
         37 => ("KZT", "₸", true),
         _ => ("", "", false),
     }
@@ -2014,6 +2015,7 @@ pub fn format_price(cents: i64, iso: &str) -> String {
         "VND" => ("", "₫", ',', ".", true),
         "SGD" => ("S$", "", '.', ",", false),
         "HKD" => ("HK$ ", "", '.', ",", false),
+        "TWD" => ("NT$ ", "", '.', ",", true),
         "ILS" => ("₪", "", '.', ",", false),
         "ZAR" => ("R ", "", '.', " ", false),
         other => return format!("{:.2} {other}", cents as f64 / 100.0),
@@ -2113,6 +2115,9 @@ mod price_tests {
         assert_eq!(format_price(1_234_567, "USD"), "$12,345.67");
         assert_eq!(format_price(199_850, "KZT"), "1 998,50₸");
         assert_eq!(format_price(198_000, "JPY"), "¥ 1,980");
+        assert_eq!(format_price(129_000, "TWD"), "NT$ 1,290");
+        assert_eq!(format_price(129_050, "TWD"), "NT$ 1,290.50");
+        assert_eq!(super::format_money(129_000, 30), "NT$ 1,290");
     }
 }
 

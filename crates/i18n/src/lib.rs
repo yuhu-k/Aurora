@@ -23,10 +23,11 @@ pub enum Lang {
     French,
     Spanish,
     Chinese,
+    TraditionalChinese,
 }
 
 impl Lang {
-    pub const ALL: [Lang; 5] = [Lang::English, Lang::French, Lang::Spanish, Lang::Russian, Lang::Chinese];
+    pub const ALL: [Lang; 6] = [Lang::English, Lang::French, Lang::Spanish, Lang::Russian, Lang::Chinese, Lang::TraditionalChinese];
 
     pub fn code(self) -> &'static str {
         match self {
@@ -35,6 +36,7 @@ impl Lang {
             Lang::French => "fr",
             Lang::Spanish => "es",
             Lang::Chinese => "zh",
+            Lang::TraditionalChinese => "zh-tw",
         }
     }
     /// The language's own name.
@@ -45,6 +47,7 @@ impl Lang {
             Lang::French => "Français",
             Lang::Spanish => "Español",
             Lang::Chinese => "简体中文",
+            Lang::TraditionalChinese => "繁體中文",
         }
     }
     /// Name Steam's store API expects (`l=` parameter).
@@ -55,10 +58,17 @@ impl Lang {
             Lang::French => "french",
             Lang::Spanish => "spanish",
             Lang::Chinese => "schinese",
+            Lang::TraditionalChinese => "tchinese",
         }
     }
     pub fn from_code(code: &str) -> Option<Lang> {
-        Lang::ALL.into_iter().find(|l| code.to_lowercase().starts_with(l.code()))
+        let code = code.to_lowercase().replace('_', "-");
+        // Traditional Chinese: Taiwan, Hong Kong, Macau, or an explicit Hant script.
+        // (Plain "zh", "zh-CN" and "zh-Hans" stay Simplified.)
+        if code.starts_with("zh-tw") || code.starts_with("zh-hk") || code.starts_with("zh-mo") || code.starts_with("zh-hant") {
+            return Some(Lang::TraditionalChinese);
+        }
+        Lang::ALL.into_iter().filter(|l| *l != Lang::TraditionalChinese).find(|l| code.starts_with(l.code()))
     }
     /// The system language if we have it, otherwise English.
     pub fn detect() -> Lang {
@@ -78,6 +88,7 @@ pub fn language() -> Lang {
         2 => Lang::French,
         3 => Lang::Spanish,
         4 => Lang::Chinese,
+        5 => Lang::TraditionalChinese,
         _ => Lang::English,
     }
 }
@@ -87,12 +98,14 @@ fn table(lang: Lang) -> Option<&'static HashMap<String, &'static str>> {
     static FR: OnceLock<HashMap<String, &'static str>> = OnceLock::new();
     static ES: OnceLock<HashMap<String, &'static str>> = OnceLock::new();
     static ZH: OnceLock<HashMap<String, &'static str>> = OnceLock::new();
+    static ZH_TW: OnceLock<HashMap<String, &'static str>> = OnceLock::new();
     match lang {
         Lang::English => None,
         Lang::Russian => Some(RU.get_or_init(|| load(include_str!("../locales/ru.toml")))),
         Lang::French => Some(FR.get_or_init(|| load(include_str!("../locales/fr.toml")))),
         Lang::Spanish => Some(ES.get_or_init(|| load(include_str!("../locales/es.toml")))),
         Lang::Chinese => Some(ZH.get_or_init(|| load(include_str!("../locales/zh.toml")))),
+        Lang::TraditionalChinese => Some(ZH_TW.get_or_init(|| load(include_str!("../locales/zh-tw.toml")))),
     }
 }
 
@@ -213,6 +226,11 @@ mod tests {
         for code in ["zh", "zh-CN", "zh_CN.UTF-8", "zh-Hans-CN"] {
             assert_eq!(Lang::from_code(code), Some(Lang::Chinese), "{code}");
         }
+        for code in ["zh-TW", "zh_TW.UTF-8", "zh-Hant", "zh-Hant-TW", "zh-HK", "zh_HK.UTF-8", "zh-MO"] {
+            assert_eq!(Lang::from_code(code), Some(Lang::TraditionalChinese), "{code}");
+        }
+        assert_eq!(Lang::from_code("zh-tw"), Some(Lang::TraditionalChinese));
+        assert_eq!(Lang::TraditionalChinese.steam_name(), "tchinese");
         assert_eq!(Lang::from_code("fr-FR"), Some(Lang::French));
         assert_eq!(Lang::from_code("ja-JP"), None);
         assert_eq!(Lang::Chinese.steam_name(), "schinese");

@@ -86,7 +86,7 @@ pub fn date(unix: u64) -> String {
     let months = [t!("Jan"), t!("Feb"), t!("Mar"), t!("Apr"), t!("May"), t!("Jun"), t!("Jul"), t!("Aug"), t!("Sep"), t!("Oct"), t!("Nov"), t!("Dec")];
     let month = months[(m - 1) as usize];
     // Chinese goes from the largest unit to the smallest: 2026年10月7日.
-    if i18n::language() == i18n::Lang::Chinese { format!("{y}年{month}{d}日") } else { format!("{d} {month} {y}") }
+    if matches!(i18n::language(), i18n::Lang::Chinese | i18n::Lang::TraditionalChinese) { format!("{y}年{month}{d}日") } else { format!("{d} {month} {y}") }
 }
 
 #[cfg(test)]

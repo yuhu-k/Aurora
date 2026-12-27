@@ -4603,7 +4603,7 @@ impl ActivityGroup {
                 let name = months[(month - 1) as usize];
                 if year == current_year {
                     name.to_string()
-                } else if i18n::language() == i18n::Lang::Chinese {
+                } else if matches!(i18n::language(), i18n::Lang::Chinese | i18n::Lang::TraditionalChinese) {
                     format!("{year}年{name}")
                 } else {
                     format!("{name} {year}")

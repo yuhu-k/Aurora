@@ -147,7 +147,7 @@ pub struct Store {
     gift: Option<more::Gift>,
     history: HashMap<AppId, Shared<store::itad::PriceHistory>>,
     itad_key: String,
-    price_log: std::collections::BTreeMap<AppId, Vec<(u64, u64)>>,
+    price_log: std::collections::BTreeMap<String, std::collections::BTreeMap<AppId, Vec<(u64, u64)>>>,
     price_log_dirty: bool,
     lists_requested: bool,
     /// Big Picture's search, kept apart from the store page's own.
@@ -159,7 +159,7 @@ pub struct Store {
 struct Saved {
     hidden: Vec<u32>,
     itad_key: String,
-    price_log: std::collections::BTreeMap<AppId, Vec<(u64, u64)>>,
+    price_log_v2: std::collections::BTreeMap<String, std::collections::BTreeMap<AppId, Vec<(u64, u64)>>>,
     ai_flagged: Vec<AppId>,
     ai_flagged_at: u64,
 }
@@ -395,6 +395,7 @@ impl Store {
             self.locale = (country, language.to_string());
             self.front = None;
             self.details.clear();
+            self.history.clear();
             self.browse.clear();
             self.recent.clear();
             // Browse results carry prices too: load them again in the new currency.
@@ -969,7 +970,7 @@ impl Extension for Store {
         serde_json::to_string(&Saved {
             hidden: self.hidden.iter().copied().collect(),
             itad_key: self.itad_key.clone(),
-            price_log: self.price_log.clone(),
+            price_log_v2: self.price_log.clone(),
             ai_flagged: f.ids.iter().copied().collect(),
             ai_flagged_at: f.fetched_at,
         })
@@ -980,7 +981,7 @@ impl Extension for Store {
         if let Ok(saved) = serde_json::from_str::<Saved>(data) {
             self.hidden = saved.hidden.into_iter().collect();
             self.itad_key = saved.itad_key;
-            self.price_log = saved.price_log;
+            self.price_log = saved.price_log_v2;
             let mut f = self.ai_flagged.lock().unwrap();
             f.ids = saved.ai_flagged.into_iter().collect();
             f.fetched_at = saved.ai_flagged_at;
@@ -1712,7 +1713,7 @@ impl Store {
                             ui.add_space(8.0);
                             if let Some(p) = &d.price {
                                 if let Some(c) = p.final_ {
-                                    self.log_price(id, c);
+                                    self.log_price(id, c, &p.currency);
                                 }
                             }
                             match &d.price {
@@ -1734,7 +1735,8 @@ impl Store {
                 ui.vertical(|ui| {
                     ui.set_width(left_w);
                     if !d.is_free {
-                        self.price_history(ui, t, id);
+                        let currency = d.price.as_ref().map(|p| p.currency.as_str()).unwrap_or("");
+                        self.price_history(ui, t, id, currency);
                     }
                     w::section(ui, t, t!("About this game"), None);
                     blocks(ui, t, &d.about, left_w);

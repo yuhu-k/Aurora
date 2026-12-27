@@ -62,9 +62,7 @@ impl ReviewWindow {
     }
 
     fn load(&mut self, ctx: &mut Ctx) {
-        if ctx.state.account != "demo" {
-            ctx.send(Command::LoadAppReviews { app_id: self.app, language: self.language(), cursor: None, filter: self.filter });
-        }
+        ctx.send(Command::LoadAppReviews { app_id: self.app, language: self.language(), cursor: None, filter: self.filter });
         if self.owned {
             ctx.send(Command::LoadMyReview { app_id: self.app });
         }
@@ -173,7 +171,7 @@ impl ReviewWindow {
                     });
             }
         });
-        if before != self.filter && ctx.state.account != "demo" {
+        if before != self.filter {
             ctx.send(Command::LoadAppReviews { app_id: self.app, language: self.language(), cursor: None, filter: self.filter });
         }
         if let Some(r) = reviews.filter(|r| r.total > 0) {

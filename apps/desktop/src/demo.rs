@@ -61,7 +61,7 @@ pub fn events(local: &local::LocalState) -> Vec<Event> {
     ];
     let mut events = vec![
         Event::LoggedIn { steam_id: me, account: "demo".into() },
-        Event::AccountInfo { persona_name: "You".into(), country: "US".into() },
+        Event::AccountInfo { persona_name: "You".into(), country: "TW".into() },
         Event::Level(27),
         Event::Licenses { count: apps.len() },
         Event::Apps(apps),
@@ -106,7 +106,7 @@ pub fn events(local: &local::LocalState) -> Vec<Event> {
         theme: "Midnight".into(),
         ..Default::default()
     }));
-    events.push(Event::Wallet { balance: 1234, currency: 1, pending: 250 });
+    events.push(Event::Wallet { balance: 39_500, currency: 30, pending: 8_000 });
     events.push(Event::Message(ChatMessage {
         friend: BASE + 101,
         from: BASE + 101,
@@ -376,27 +376,28 @@ fn inventory(me: u64, now: u64) -> Vec<Event> {
             });
         }
         // A wavy 60-day price history around the current price.
+        let cents = *cents * 32;
         let history = (0..60u64)
             .map(|d| {
                 let f = 1.0 + 0.18 * ((d as f64) / 6.0).sin() + 0.002 * d as f64;
-                (now - (60 - d) * 86_400, *cents as f64 / 100.0 * f, 5 + (d % 9) as u32)
+                (now - (60 - d) * 86_400, cents as f64 / 100.0 * f, 5 + (d % 9) as u32)
             })
             .collect();
         prices.push(Event::MarketPrice {
             app_id: 570,
             hash_name: name.to_string(),
             result: Ok(MarketPrice {
-                lowest: Some(model::format_money(*cents as i64, 1)),
-                median: Some(model::format_money((*cents as f64 * 0.97) as i64, 1)),
+                lowest: Some(model::format_money(cents as i64, 30)),
+                median: Some(model::format_money((cents as f64 * 0.97) as i64, 30)),
                 volume: Some(40 + i as u64 * 7),
-                lowest_sell: Some(*cents),
-                highest_buy: Some((*cents as f64 * 0.86) as u64),
+                lowest_sell: Some(cents),
+                highest_buy: Some((cents as f64 * 0.86) as u64),
                 sell_count: Some(380 + i as u64 * 51),
                 buy_count: Some(1200 + i as u64 * 97),
                 fee_rules: None,
-                currency: 1,
-                sell_ladder: (0..5).map(|k| (cents + k * 2, 3 + k * 4)).collect(),
-                buy_ladder: (0..5).map(|k| (((*cents as f64 * 0.86) as u64).saturating_sub(k * 2).max(1), 10 + k * 7)).collect(),
+                currency: 30,
+                sell_ladder: (0..5).map(|k| (cents + k * 100, 3 + k * 4)).collect(),
+                buy_ladder: (0..5).map(|k| (((cents as f64 * 0.86) as u64).saturating_sub(k * 100).max(100), 10 + k * 7)).collect(),
                 history,
             }),
         });
@@ -413,8 +414,8 @@ fn inventory(me: u64, now: u64) -> Vec<Event> {
         Event::Inventory(model::Inventory { steam_id: me, app_id: 753, context_id: 6, ..Default::default() }),
         Event::MyListings(Ok(MyListings {
             listings: vec![
-                MyListing { listing_id: 1, app_id: 570, name: "Hydrakan Latch".into(), game: "Dota 2".into(), icon: ITEMS[1].6.into(), name_color: Some("D2D2D2".into()), buyer_pays: 299, you_receive: 260, currency: 1, amount: 1, created: now - 7200, status: model::ListingStatus::Active, market_hash_name: "Hydrakan Latch".into() },
-                MyListing { listing_id: 2, app_id: 570, name: "Dead Reckoning Chest".into(), game: "Dota 2".into(), icon: ITEMS[7].6.into(), name_color: Some("D2D2D2".into()), buyer_pays: 32, you_receive: 28, currency: 1, amount: 1, created: now - 600, status: model::ListingStatus::NeedsConfirmation, market_hash_name: "Dead Reckoning Chest".into() },
+                MyListing { listing_id: 1, app_id: 570, name: "Hydrakan Latch".into(), game: "Dota 2".into(), icon: ITEMS[1].6.into(), name_color: Some("D2D2D2".into()), buyer_pays: 9600, you_receive: 8300, currency: 30, amount: 1, created: now - 7200, status: model::ListingStatus::Active, market_hash_name: "Hydrakan Latch".into() },
+                MyListing { listing_id: 2, app_id: 570, name: "Dead Reckoning Chest".into(), game: "Dota 2".into(), icon: ITEMS[7].6.into(), name_color: Some("D2D2D2".into()), buyer_pays: 1000, you_receive: 900, currency: 30, amount: 1, created: now - 600, status: model::ListingStatus::NeedsConfirmation, market_hash_name: "Dead Reckoning Chest".into() },
             ],
             buy_orders: vec![],
         })),
@@ -794,6 +795,14 @@ pub fn spawn(rt: &tokio::runtime::Handle, local: &local::LocalState, sink: clien
                     let list = demo_locations(country.as_deref(), state.as_deref());
                     sink(Event::Locations { country, state, result: Ok(list) });
                 }
+                Command::LoadAppReviews { app_id, language, cursor, filter } => {
+                    let sink = sink.clone();
+                    tokio::spawn(async move {
+                        let more = cursor.is_some();
+                        let result = client::reviews::load_filtered(app_id, &language, cursor.as_deref().unwrap_or("*"), filter).await;
+                        sink(Event::AppReviews { app_id, filter, more, result });
+                    });
+                }
                 Command::SaveProfileInfo(e) => {
                     let name_changed = demo_edit.persona_name != e.persona_name;
                     demo_edit.persona_name = e.persona_name;
@@ -810,7 +819,7 @@ pub fn spawn(rt: &tokio::runtime::Handle, local: &local::LocalState, sink: clien
                     demo_profile.summary = demo_edit.summary.clone();
                     demo_profile.location = demo_edit.location_text.clone();
                     if name_changed {
-                        sink(Event::AccountInfo { persona_name: demo_edit.persona_name.clone(), country: "US".into() });
+                        sink(Event::AccountInfo { persona_name: demo_edit.persona_name.clone(), country: "TW".into() });
                     }
                     sink(Event::Profile(demo_profile.clone()));
                     sink(Event::ProfileEdit(Ok(demo_edit.clone())));

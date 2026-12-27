@@ -823,6 +823,7 @@ impl SteamApp {
                     if let Some(lang) = i18n::Lang::from_code(&code) {
                         i18n::set_language(lang);
                         self.prefs.language = Some(code);
+                        self.state.app_reviews.clear();
                     }
                 }
                 Action::ActivateTheme(id) => {
