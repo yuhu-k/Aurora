@@ -1589,7 +1589,7 @@ impl eframe::App for SteamApp {
                 WindowMode::DeckPreview => ([1280.0, 800.0], [900.0, 580.0], true),
                 WindowMode::Small => ([380.0, 620.0], [280.0, 420.0], true),
                 // Small, compact sign-in and splash windows, like Steam's.
-                WindowMode::SignIn => ([560.0, 400.0], [560.0, 400.0], false),
+                WindowMode::SignIn => ([560.0, 460.0], [560.0, 460.0], false),
                 // Expanded sign-in window when the built-in touch OSK is open.
                 WindowMode::SignInTall => ([720.0, 690.0], [600.0, 600.0], false),
                 WindowMode::Splash => ([380.0, 250.0], [380.0, 250.0], false),
@@ -1651,7 +1651,7 @@ impl eframe::App for SteamApp {
                 let (base_min, resizable) = match mode {
                     WindowMode::Main | WindowMode::DeckPreview => ([900.0, 580.0], true),
                     WindowMode::Small => ([280.0, 420.0], true),
-                    WindowMode::SignIn => ([560.0, 400.0], false),
+                    WindowMode::SignIn => ([560.0, 460.0], false),
                     WindowMode::SignInTall => ([600.0, 600.0], false),
                     WindowMode::Splash => ([380.0, 250.0], false),
                 };

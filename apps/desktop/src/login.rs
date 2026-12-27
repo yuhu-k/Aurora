@@ -164,15 +164,21 @@ fn language(app: &mut SteamApp, ui: &mut Ui, t: &Theme) {
     ui.label(w::text_bold(t!("Welcome to {brand}", brand = i18n::BRAND), 22.0, t.text));
     ui.label(w::text(t!("Choose your language. You can change it later in Settings."), 13.0, t.text_dim));
     ui.add_space(14.0);
-    let width = ui.available_width();
-    for lang in i18n::Lang::ALL {
-        let on = pick == lang;
-        if w::wide_chip(ui, t, lang.native_name(), on, width).clicked() {
-            pick = lang;
-            // Show the screen in it right away.
-            i18n::set_language(lang);
-        }
-        ui.add_space(6.0);
+    let gap = 8.0;
+    let col_w = ((ui.available_width() - gap) * 0.5).max(120.0);
+    for row in i18n::Lang::ALL.chunks(2) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            for &lang in row {
+                let on = pick == lang;
+                if w::wide_chip(ui, t, lang.native_name(), on, col_w).clicked() {
+                    pick = lang;
+                    // Show the screen in it right away.
+                    i18n::set_language(lang);
+                }
+            }
+        });
+        ui.add_space(8.0);
     }
     app.ask_language = Some(pick);
     ui.add_space(8.0);

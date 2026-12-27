@@ -61,7 +61,7 @@ fn main() -> eframe::Result {
         viewport: egui::ViewportBuilder::default()
             .with_title(i18n::BRAND)
             // Starts at sign-in size; the app resizes itself after sign-in.
-            .with_inner_size([560.0, 400.0])
+            .with_inner_size([560.0, 460.0])
             // Our own title bar (see chrome.rs) instead of the Windows one.
             .with_decorations(false)
             .with_transparent(true)
