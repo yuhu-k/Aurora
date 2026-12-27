@@ -2895,14 +2895,21 @@ mod linux {
     /// asks for one (how Steam runs it); the verb and program come after.
     fn proton_base(tool: &CompatTool, root: &Path) -> Command {
         let runtime = tool.runtime_app.and_then(|rt| compat::app_dir(root, rt)).map(|d| d.join("_v2-entry-point")).filter(|p| p.is_file());
-        match runtime {
+        let mut c = match runtime {
             Some(entry) => {
                 let mut c = Command::new(entry);
                 c.arg("--verb=waitforexitandrun").arg("--").arg(tool.script());
                 c
             }
             None => Command::new(tool.script()),
+        };
+        // On Wayland sessions, prefer Proton's native Wayland driver by default
+        // to avoid XWayland fractional-scaling cursor offsets. Users can still
+        // override per-game with `PROTON_ENABLE_WAYLAND=0 %command%`.
+        if std::env::var_os("WAYLAND_DISPLAY").is_some() && std::env::var_os("PROTON_ENABLE_WAYLAND").is_none() {
+            c.env("PROTON_ENABLE_WAYLAND", "1");
         }
+        c
     }
 
     /// Our steamclient DLL for a Proton game (matching its bitness), unless
