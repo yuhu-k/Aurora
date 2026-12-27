@@ -1490,10 +1490,10 @@ pub fn progress(ui: &mut Ui, t: &Theme, value: f32, width: f32) {
     ui.painter().rect_filled(fill, CornerRadius::same(3), t.accent);
 }
 
-/// The Aurora mark, tinted with the theme's text color.
-pub fn logo(ui: &mut Ui, t: &Theme, size: f32) -> Response {
+/// The Aurora Steam-style emblem.
+pub fn logo(ui: &mut Ui, _t: &Theme, size: f32) -> Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
-    egui::Image::from_bytes(crate::brand::LOGO_URI, crate::brand::LOGO_SVG).tint(t.text).paint_at(ui, rect);
+    egui::Image::from_bytes(crate::brand::LOGO_URI, crate::brand::LOGO_SVG).paint_at(ui, rect);
     resp
 }
 
