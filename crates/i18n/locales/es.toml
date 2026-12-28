@@ -2751,3 +2751,4 @@
 "Bundle info" = "Info del lote"
 "Added to cart" = "Añadido al carrito"
 "Owned {have}/{total}" = "En propiedad {have}/{total}"
+"Includes {n} items: {list}" = "Incluye {n} artículos: {list}"

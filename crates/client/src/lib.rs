@@ -385,8 +385,8 @@ pub enum Command {
     /// Add a copy to the cart: for this account, or as a gift (optionally
     /// already for a friend).
     CartAdd { package_id: u32, gift: bool, gift_to: Option<SteamId> },
-    /// Add a dynamic Steam bundle to the cart (bundles can only be bought for yourself).
-    CartAddBundle { bundle_id: u32 },
+    /// Add a dynamic Steam bundle to the cart.
+    CartAddBundle { bundle_id: u32, gift: bool, gift_to: Option<SteamId> },
     /// Switch a cart line between "For my account" and "This is a gift"
     /// (optionally for a friend), like the dropdown in Steam's cart.
     CartModify { line_item_id: u64, gift: bool, gift_to: Option<SteamId> },
@@ -564,7 +564,7 @@ impl std::fmt::Debug for Command {
             Command::WishlistMove { app_id, to } => f.debug_struct("WishlistMove").field("app_id", app_id).field("to", to).finish(),
             Command::LoadCart => f.write_str("LoadCart"),
             Command::CartAdd { package_id, gift, gift_to } => f.debug_struct("CartAdd").field("package_id", package_id).field("gift", gift).field("gift_to", gift_to).finish(),
-            Command::CartAddBundle { bundle_id } => f.debug_struct("CartAddBundle").field("bundle_id", bundle_id).finish(),
+            Command::CartAddBundle { bundle_id, gift, gift_to } => f.debug_struct("CartAddBundle").field("bundle_id", bundle_id).field("gift", gift).field("gift_to", gift_to).finish(),
             Command::CartModify { line_item_id, gift, gift_to } => f.debug_struct("CartModify").field("line_item_id", line_item_id).field("gift", gift).field("gift_to", gift_to).finish(),
             Command::CartRemove { line_item_id } => f.debug_struct("CartRemove").field("line_item_id", line_item_id).finish(),
             Command::Hub(hub::Request::PostStatus { app_id, .. }) => f.debug_struct("HubPostStatus").field("app_id", app_id).finish_non_exhaustive(),

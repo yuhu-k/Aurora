@@ -2749,3 +2749,4 @@
 "Bundle info" = "捆绑包信息"
 "Added to cart" = "已添加至购物车"
 "Owned {have}/{total}" = "已拥有 {have}/{total} 项"
+"Includes {n} items: {list}" = "包含 {n} 个项目：{list}"

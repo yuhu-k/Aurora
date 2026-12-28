@@ -65,8 +65,8 @@ pub struct BundleDetails {
     pub bundle_id: u32,
     pub bundle_discount_pct: u8,
     pub must_purchase_as_set: bool,
-    /// Included apps: `(app_id, final_price_in_cents, original_price_in_cents)`.
-    pub items: Vec<(AppId, u64, u64)>,
+    /// Included apps: `(app_id, name, final_price_in_cents, original_price_in_cents)`.
+    pub items: Vec<(AppId, String, u64, u64)>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -131,7 +131,7 @@ impl StoreClient {
                         let p = a.best_purchase_option.unwrap_or_default();
                         let fin = parse(&p.final_price_in_cents);
                         let orig = parse(&p.original_price_in_cents).max(fin);
-                        (a.appid, fin, orig)
+                        (a.appid, a.name, fin, orig)
                     })
                     .collect()
             })
@@ -360,6 +360,8 @@ struct RawIncludedItems {
 struct RawIncludedApp {
     #[serde(default)]
     appid: AppId,
+    #[serde(default)]
+    name: String,
     best_purchase_option: Option<RawBundlePrice>,
 }
 

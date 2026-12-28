@@ -1800,7 +1800,7 @@ async fn online(
                 }),
                 Some(Command::LoadCart) => st.load_cart(sink),
                 Some(Command::CartAdd { package_id, gift, gift_to }) => st.cart_add(package_id, gift, gift_to, sink),
-                Some(Command::CartAddBundle { bundle_id }) => st.cart_add_bundle(bundle_id, sink),
+                Some(Command::CartAddBundle { bundle_id, gift, gift_to }) => st.cart_add_bundle(bundle_id, gift, gift_to, sink),
                 Some(Command::CartModify { line_item_id, gift, gift_to }) => st.cart_modify(line_item_id, gift, gift_to, sink),
                 Some(Command::RequestFreeLicense { app_id }) => {
                     let (conn, sink) = (conn.clone(), sink.clone());
@@ -2795,13 +2795,15 @@ impl Online {
         });
     }
 
-    fn cart_add_bundle(&self, bundle_id: u32, sink: &Sink) {
+    fn cart_add_bundle(&self, bundle_id: u32, gift: bool, gift_to: Option<SteamId>, sink: &Sink) {
         let (conn, sink, country) = (self.conn.clone(), sink.clone(), self.cart_country());
         tokio::spawn(async move {
             use proto::webui::*;
+            let gift = gift || gift_to.is_some();
             let item = CAccountCartAddItemsToCartRequestItemToAdd {
                 bundleid: Some(bundle_id),
-                flags: Some(AccountCartLineItemFlags { is_gift: Some(false), is_private: None }),
+                gift_info: gift_to.map(|id| CartGiftInfo { accountid_giftee: Some(model::account_id(id) as i32), ..Default::default() }),
+                flags: Some(AccountCartLineItemFlags { is_gift: Some(gift), is_private: None }),
                 ..Default::default()
             };
             let req = CAccountCartAddItemsToCartRequest { user_country: country, items: vec![item], ..Default::default() };
