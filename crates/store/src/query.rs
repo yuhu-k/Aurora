@@ -287,6 +287,58 @@ impl StoreClient {
             })
             .collect())
     }
+
+    /// Look up names, header art and main app id for cart items: each key is
+    /// `(package_id, bundle_id)`.
+    pub async fn cart_items(&self, ids: &[(u32, u32)]) -> Result<Vec<((u32, u32), String, String, AppId)>> {
+        let req_ids: Vec<serde_json::Value> = ids
+            .iter()
+            .filter_map(|&(pkg, bundle)| {
+                if bundle != 0 {
+                    Some(serde_json::json!({ "bundleid": bundle }))
+                } else if pkg != 0 {
+                    Some(serde_json::json!({ "packageid": pkg }))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        if req_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let input = serde_json::json!({
+            "ids": req_ids,
+            "context": { "language": self.language, "country_code": self.country.to_uppercase() },
+            "data_request": { "include_assets": true }
+        });
+        let resp: GetPackages = self
+            .http
+            .get("https://api.steampowered.com/IStoreBrowseService/GetItems/v1/")
+            .query(&[("input_json", input.to_string())])
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+        Ok(resp
+            .response
+            .store_items
+            .into_iter()
+            .map(|p| {
+                let art = p
+                    .assets
+                    .as_ref()
+                    .and_then(|a| Some(format!("{ASSETS}{}", a.asset_url_format.as_deref()?.replace("${FILENAME}", a.header.as_deref()?))))
+                    .unwrap_or_else(|| model::art::header(p.included_appids.first().copied().unwrap_or(0)));
+                let key = if p.item_type == 2 || p.bundleid != 0 {
+                    (0, if p.id != 0 { p.id } else { p.bundleid })
+                } else {
+                    (if p.id != 0 { p.id } else { p.packageid }, 0)
+                };
+                (key, p.name, art, p.included_appids.first().copied().unwrap_or(0))
+            })
+            .collect())
+    }
 }
 
 #[derive(Deserialize)]
@@ -307,11 +359,15 @@ struct RawPackages {
 
 #[derive(Deserialize)]
 struct RawPackage {
-    /// Steam answers with the package id in `id` (older answers: `packageid`).
+    #[serde(default)]
+    item_type: u32,
+    /// Steam answers with the package or bundle id in `id`.
     #[serde(default)]
     id: u32,
     #[serde(default)]
     packageid: u32,
+    #[serde(default)]
+    bundleid: u32,
     #[serde(default)]
     name: String,
     assets: Option<RawAssets>,

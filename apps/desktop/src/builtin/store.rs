@@ -141,7 +141,8 @@ pub struct Store {
     hide_owned: bool,
     wish: more::WishView,
     wish_items: Option<(Vec<AppId>, Shared<Arc<[store::query::QueryItem]>>)>,
-    cart_names: Option<(Vec<u32>, Shared<Vec<(u32, String, String, AppId)>>)>,
+    cart_names: Option<(Vec<(u32, u32)>, Shared<Vec<((u32, u32), String, String, AppId)>>)>,
+    bundle_info: HashMap<u32, Shared<store::browse::BundleDetails>>,
     /// Steam's "Added to your cart!" popup, for one game.
     cart_popup: Option<more::CartPopup>,
     gift: Option<more::Gift>,
@@ -226,6 +227,7 @@ impl Store {
             wish: Default::default(),
             wish_items: None,
             cart_names: None,
+            bundle_info: HashMap::new(),
             cart_popup: None,
             gift: None,
             history: HashMap::new(),
@@ -396,6 +398,8 @@ impl Store {
             self.front = None;
             self.details.clear();
             self.history.clear();
+            self.bundle_info.clear();
+            self.cart_names = None;
             self.browse.clear();
             self.recent.clear();
             // Browse results carry prices too: load them again in the new currency.
@@ -1727,7 +1731,8 @@ impl Store {
                 });
             });
             ui.add_space(12.0);
-            self.editions_and_bundles(ui, t, ctx, id, d.package_id, owned);
+            let currency = d.price.as_ref().map(|p| p.currency.as_str()).unwrap_or("");
+            self.editions_and_bundles(ui, t, ctx, id, d.package_id, currency, owned);
             self.reviews_card(ui, t, id, &d.name, owned);
             ui.add_space(28.0);
 

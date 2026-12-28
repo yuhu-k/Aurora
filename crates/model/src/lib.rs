@@ -280,6 +280,8 @@ pub struct WorkshopTagCategory {
 pub struct CartLine {
     pub line_item_id: u64,
     pub package_id: u32,
+    #[serde(default)]
+    pub bundle_id: u32,
     /// Formatted price as Steam shows it.
     pub price: String,
     /// Friend's account id when bought as a gift.

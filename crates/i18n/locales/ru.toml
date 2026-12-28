@@ -2859,3 +2859,4 @@
 "Bundle" = "Набор"
 "Bundle info" = "О наборе"
 "Added to cart" = "Добавлено в корзину"
+"Owned {have}/{total}" = "В библиотеке {have}/{total}"

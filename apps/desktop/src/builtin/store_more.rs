@@ -835,18 +835,19 @@ impl Store {
             w::empty(ui, t, icons::CART, t!("Your cart is empty"), t!("Add games from the store; it's the same cart as on Steam's website."));
             return;
         }
-        let pkgs: Vec<u32> = lines.iter().map(|l| l.package_id).collect();
-        if self.cart_names.as_ref().is_none_or(|(k, _)| *k != pkgs) {
-            let (api, p2) = (self.api.clone(), pkgs.clone());
-            let slot = self.fetch(async move { api.packages(&p2).await });
-            self.cart_names = Some((pkgs.clone(), slot));
+        let keys: Vec<(u32, u32)> = lines.iter().map(|l| (l.package_id, l.bundle_id)).collect();
+        if self.cart_names.as_ref().is_none_or(|(k, _)| *k != keys) {
+            let (api, k2) = (self.api.clone(), keys.clone());
+            let slot = self.fetch(async move { api.cart_items(&k2).await });
+            self.cart_names = Some((keys, slot));
         }
         let names = self.cart_names.as_ref().and_then(|(_, s)| snapshot(s)).and_then(|r| r.ok()).unwrap_or_default();
         let mut acts = Vec::new();
         for l in &lines {
-            let (name, art, app) = names.iter().find(|n| n.0 == l.package_id).map(|n| (n.1.clone(), n.2.clone(), n.3)).unwrap_or_else(|| (String::new(), String::new(), 0));
-            let owned = app != 0 && self.owned.contains(&app);
-            let same: Vec<model::CartLine> = lines.iter().filter(|x| x.package_id == l.package_id).cloned().collect();
+            let key = (l.package_id, l.bundle_id);
+            let (name, art, app) = names.iter().find(|n| n.0 == key).map(|n| (n.1.clone(), n.2.clone(), n.3)).unwrap_or_else(|| (String::new(), String::new(), 0));
+            let owned = l.bundle_id == 0 && app != 0 && self.owned.contains(&app);
+            let same: Vec<model::CartLine> = lines.iter().filter(|x| (x.package_id, x.bundle_id) == key).cloned().collect();
             if let Some(a) = cart_row(ui, t, ctx, l, &same, &name, &art, None, owned) {
                 acts.push((a, app, l.package_id, name.clone()));
             }
@@ -898,7 +899,8 @@ impl Store {
     }
 
     /// Additional editions (packages) and dynamic Steam bundles for a game page.
-    pub(super) fn editions_and_bundles(&mut self, ui: &mut Ui, t: &Theme, ctx: &mut Ctx, id: AppId, base_pkg: Option<u32>, owned: bool) {
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn editions_and_bundles(&mut self, ui: &mut Ui, t: &Theme, ctx: &mut Ctx, id: AppId, base_pkg: Option<u32>, currency: &str, owned: bool) {
         let Some(info) = self.browse_info(id) else { return };
         let extras: Vec<store::browse::PurchaseOption> = info
             .purchase_options
@@ -909,9 +911,65 @@ impl Store {
         if extras.is_empty() {
             return;
         }
+        // Fetch per-item prices for dynamic bundles so we can deduct already-owned games.
+        for opt in &extras {
+            if let Some(bundle_id) = opt.bundle_id {
+                if !opt.must_purchase_as_set && !self.bundle_info.contains_key(&bundle_id) {
+                    let api = self.api.clone();
+                    let slot = self.fetch(async move { api.bundle_details(bundle_id).await });
+                    self.bundle_info.insert(bundle_id, slot);
+                }
+            }
+        }
         w::caption(ui, t, t!("Editions & Bundles"));
         ui.add_space(4.0);
         for opt in extras {
+            // Personalized "Complete the Set" price when the user owns part of a dynamic bundle.
+            let mut owned_badge: Option<(usize, usize)> = None;
+            let mut all_owned = false;
+            let mut display_final = opt.formatted_final.clone();
+            let mut display_orig = opt.formatted_original.clone();
+            let mut display_disc = opt.discount_pct;
+            if let Some(bundle_id) = opt.bundle_id {
+                if let Some(Ok(bd)) = self.bundle_info.get(&bundle_id).and_then(snapshot) {
+                    if !bd.must_purchase_as_set && !bd.items.is_empty() {
+                        let total = bd.items.len();
+                        let have = bd.items.iter().filter(|(a, _, _)| self.owned.contains(a)).count();
+                        if have > 0 {
+                            owned_badge = Some((have, total));
+                            if have == total {
+                                all_owned = true;
+                            } else if !currency.is_empty() {
+                                let disc = bd.bundle_discount_pct as u64;
+                                let whole = matches!(currency, "TWD" | "JPY" | "KRW" | "RUB" | "KZT" | "UAH" | "INR" | "IDR" | "VND");
+                                let mut fin_sum = 0u64;
+                                let mut orig_sum = 0u64;
+                                for &(app, fin, orig) in &bd.items {
+                                    if !self.owned.contains(&app) {
+                                        let discounted = if whole {
+                                            (fin / 100) * (100 - disc) / 100 * 100
+                                        } else {
+                                            fin * (100 - disc) / 100
+                                        };
+                                        fin_sum += discounted;
+                                        orig_sum += orig;
+                                    }
+                                }
+                                if fin_sum > 0 {
+                                    display_final = Some(model::format_price(fin_sum as i64, currency));
+                                    if orig_sum > fin_sum {
+                                        display_orig = Some(model::format_price(orig_sum as i64, currency));
+                                        display_disc = ((orig_sum - fin_sum) * 100 / orig_sum).min(99) as u8;
+                                    } else {
+                                        display_orig = None;
+                                        display_disc = 0;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             w::card(t).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
@@ -922,14 +980,21 @@ impl Store {
                             if opt.bundle_id.is_some() {
                                 w::pill(ui, t!("Bundle"), t.accent, t.accent.gamma_multiply(0.16));
                             }
+                            if let Some((have, total)) = owned_badge {
+                                w::pill(ui, &t!("Owned {have}/{total}", have = have, total = total), t.play, t.play.gamma_multiply(0.15));
+                            }
                         });
                     });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.spacing_mut().item_spacing.x = 8.0;
                         if let Some(bundle_id) = opt.bundle_id {
-                            if w::button(ui, t, Some(icons::CART), t!("Add to cart"), w::Kind::Primary, w::Size::Sm).clicked() {
-                                ctx.send(Command::CartAddBundle { bundle_id });
-                                ctx.toast(t!("Added to cart"));
+                            if !all_owned {
+                                if w::button(ui, t, Some(icons::CART), t!("Add to cart"), w::Kind::Primary, w::Size::Sm).clicked() {
+                                    ctx.send(Command::CartAddBundle { bundle_id });
+                                    ctx.toast(t!("Added to cart"));
+                                }
+                            } else {
+                                w::pill(ui, t!("In library"), t.play, t.play.gamma_multiply(0.15));
                             }
                             if w::button(ui, t, Some(icons::EXTERNAL), t!("Bundle info"), w::Kind::Ghost, w::Size::Sm).clicked() {
                                 crate::links::open_http(&format!("https://store.steampowered.com/bundle/{bundle_id}/"));
@@ -940,8 +1005,10 @@ impl Store {
                                 self.add_to_cart(ctx, id, pkg, &opt.name, price, owned);
                             }
                         }
-                        if let Some(p) = &opt.formatted_final {
-                            w::price_tag(ui, t, p, opt.formatted_original.as_deref(), opt.discount_pct);
+                        if !all_owned {
+                            if let Some(p) = &display_final {
+                                w::price_tag(ui, t, p, display_orig.as_deref(), display_disc);
+                            }
                         }
                     });
                 });
@@ -1291,17 +1358,24 @@ fn cart_row(ui: &mut Ui, t: &Theme, ctx: &Ctx, l: &model::CartLine, same: &[mode
                     ui.add(egui::Label::new(w::text_semibold(name, 15.0, t.text)).truncate());
                 }
                 ui.add_space(4.0);
-                let current = if l.is_gift { t!("This is a gift") } else { t!("For my account") };
-                egui::ComboBox::from_id_salt(("cart-line", l.line_item_id)).selected_text(current).width(170.0).show_ui(ui, |ui| {
-                    let mine = ui.add_enabled(can_be_mine || !l.is_gift, egui::Button::selectable(!l.is_gift, t!("For my account")));
-                    let mine = if owned { mine.on_disabled_hover_text(t!("You already own this game")) } else { mine.on_disabled_hover_text(t!("Another copy is already for your account")) };
-                    if mine.clicked() && l.is_gift {
-                        act = Some(CartAct::SetGift(l.line_item_id, false));
-                    }
-                    if ui.add(egui::Button::selectable(l.is_gift, t!("This is a gift"))).clicked() && !l.is_gift {
-                        act = Some(CartAct::SetGift(l.line_item_id, true));
-                    }
-                });
+                if l.bundle_id != 0 {
+                    ui.horizontal(|ui| {
+                        w::pill(ui, t!("Bundle"), t.accent, t.accent.gamma_multiply(0.16));
+                        ui.label(w::text(t!("For my account"), 12.5, t.text_dim));
+                    });
+                } else {
+                    let current = if l.is_gift { t!("This is a gift") } else { t!("For my account") };
+                    egui::ComboBox::from_id_salt(("cart-line", l.line_item_id)).selected_text(current).width(170.0).show_ui(ui, |ui| {
+                        let mine = ui.add_enabled(can_be_mine || !l.is_gift, egui::Button::selectable(!l.is_gift, t!("For my account")));
+                        let mine = if owned { mine.on_disabled_hover_text(t!("You already own this game")) } else { mine.on_disabled_hover_text(t!("Another copy is already for your account")) };
+                        if mine.clicked() && l.is_gift {
+                            act = Some(CartAct::SetGift(l.line_item_id, false));
+                        }
+                        if ui.add(egui::Button::selectable(l.is_gift, t!("This is a gift"))).clicked() && !l.is_gift {
+                            act = Some(CartAct::SetGift(l.line_item_id, true));
+                        }
+                    });
+                }
                 if l.is_gift {
                     let base = ctx.state.steam_id & 0xFFFF_FFFF_0000_0000;
                     let to = l.gift_to.map(|acc| base | acc as u64);
@@ -1335,9 +1409,11 @@ fn cart_row(ui: &mut Ui, t: &Theme, ctx: &Ctx, l: &model::CartLine, same: &[mode
                         if ui.link(w::text(t!("Remove"), 12.5, t.text_dim)).clicked() {
                             act = Some(CartAct::Remove(l.line_item_id));
                         }
-                        ui.label(w::text("|", 12.5, t.text_faint));
-                        if ui.link(w::text(t!("Add"), 12.5, t.text_dim)).on_hover_text(t!("Another copy, as a gift")).clicked() {
-                            act = Some(CartAct::AddCopy);
+                        if l.bundle_id == 0 {
+                            ui.label(w::text("|", 12.5, t.text_faint));
+                            if ui.link(w::text(t!("Add"), 12.5, t.text_dim)).on_hover_text(t!("Another copy, as a gift")).clicked() {
+                                act = Some(CartAct::AddCopy);
+                            }
                         }
                     });
                 });

@@ -2750,3 +2750,4 @@
 "Bundle" = "Pack"
 "Bundle info" = "Infos du pack"
 "Added to cart" = "Ajouté au panier"
+"Owned {have}/{total}" = "Possédé {have}/{total}"

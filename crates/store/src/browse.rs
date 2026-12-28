@@ -57,6 +57,16 @@ pub struct PurchaseOption {
     pub formatted_original: Option<String>,
     pub discount_pct: u8,
     pub bundle_discount_pct: u8,
+    pub must_purchase_as_set: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct BundleDetails {
+    pub bundle_id: u32,
+    pub bundle_discount_pct: u8,
+    pub must_purchase_as_set: bool,
+    /// Included apps: `(app_id, final_price_in_cents, original_price_in_cents)`.
+    pub items: Vec<(AppId, u64, u64)>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -96,6 +106,42 @@ impl StoreClient {
         let req = self.http.get(format!("{API}/IStoreBrowseService/GetItems/v1/")).query(&[("input_json", input.to_string())]);
         let resp: Envelope<RawItems> = self.cached_json(req, crate::DETAILS_FOR).await?;
         Ok(resp.response.store_items.into_iter().map(BrowseInfo::from).collect())
+    }
+
+    /// Fetch included apps and per-item prices for a dynamic Steam bundle so
+    /// the UI can calculate the personalized "Complete the Set" price.
+    pub async fn bundle_details(&self, bundle_id: u32) -> Result<BundleDetails> {
+        let input = serde_json::json!({
+            "ids": [{ "bundleid": bundle_id }],
+            "context": { "language": self.language, "country_code": self.country.to_uppercase() },
+            "data_request": { "include_included_items": true, "included_item_data_request": {} }
+        });
+        let req = self.http.get(format!("{API}/IStoreBrowseService/GetItems/v1/")).query(&[("input_json", input.to_string())]);
+        let resp: Envelope<RawBundleResp> = self.cached_json(req, crate::DETAILS_FOR).await?;
+        let item = resp.response.store_items.into_iter().next().ok_or(crate::Error::NotFound(bundle_id))?;
+        let bpo = item.best_purchase_option.unwrap_or_default();
+        let parse = |s: &Option<String>| s.as_deref().and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
+        let items = item
+            .included_items
+            .map(|inc| {
+                inc.included_apps
+                    .into_iter()
+                    .filter(|a| a.appid != 0)
+                    .map(|a| {
+                        let p = a.best_purchase_option.unwrap_or_default();
+                        let fin = parse(&p.final_price_in_cents);
+                        let orig = parse(&p.original_price_in_cents).max(fin);
+                        (a.appid, fin, orig)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        Ok(BundleDetails {
+            bundle_id,
+            bundle_discount_pct: bpo.bundle_discount_pct.min(100) as u8,
+            must_purchase_as_set: bpo.must_purchase_as_set,
+            items,
+        })
     }
 
     /// App ids the AI Check curators flag as "Not Recommended" for AI content
@@ -288,6 +334,43 @@ struct RawPurchaseOption {
     discount_pct: u32,
     #[serde(default)]
     bundle_discount_pct: u32,
+    #[serde(default)]
+    must_purchase_as_set: bool,
+}
+
+#[derive(Deserialize)]
+struct RawBundleResp {
+    #[serde(default)]
+    store_items: Vec<RawBundleItem>,
+}
+
+#[derive(Deserialize)]
+struct RawBundleItem {
+    best_purchase_option: Option<RawBundlePrice>,
+    included_items: Option<RawIncludedItems>,
+}
+
+#[derive(Deserialize)]
+struct RawIncludedItems {
+    #[serde(default)]
+    included_apps: Vec<RawIncludedApp>,
+}
+
+#[derive(Deserialize)]
+struct RawIncludedApp {
+    #[serde(default)]
+    appid: AppId,
+    best_purchase_option: Option<RawBundlePrice>,
+}
+
+#[derive(Deserialize, Default)]
+struct RawBundlePrice {
+    final_price_in_cents: Option<String>,
+    original_price_in_cents: Option<String>,
+    #[serde(default)]
+    bundle_discount_pct: u32,
+    #[serde(default)]
+    must_purchase_as_set: bool,
 }
 
 #[derive(Deserialize)]
@@ -372,6 +455,7 @@ impl From<RawItem> for BrowseInfo {
                 formatted_original: o.formatted_original_price.filter(|s| !s.is_empty()),
                 discount_pct: o.discount_pct.min(100) as u8,
                 bundle_discount_pct: o.bundle_discount_pct.min(100) as u8,
+                must_purchase_as_set: o.must_purchase_as_set,
             })
             .collect();
         BrowseInfo {
