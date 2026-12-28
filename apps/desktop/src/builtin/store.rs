@@ -1727,6 +1727,7 @@ impl Store {
                 });
             });
             ui.add_space(12.0);
+            self.editions_and_bundles(ui, t, ctx, id, d.package_id, owned);
             self.reviews_card(ui, t, id, &d.name, owned);
             ui.add_space(28.0);
 

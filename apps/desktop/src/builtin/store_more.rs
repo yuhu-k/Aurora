@@ -897,6 +897,60 @@ impl Store {
         self.cart_popup = Some(CartPopup { app, package, name: name.to_string(), price, owned, waiting: true });
     }
 
+    /// Additional editions (packages) and dynamic Steam bundles for a game page.
+    pub(super) fn editions_and_bundles(&mut self, ui: &mut Ui, t: &Theme, ctx: &mut Ctx, id: AppId, base_pkg: Option<u32>, owned: bool) {
+        let Some(info) = self.browse_info(id) else { return };
+        let extras: Vec<store::browse::PurchaseOption> = info
+            .purchase_options
+            .iter()
+            .filter(|o| !(o.bundle_id.is_none() && o.package_id == base_pkg))
+            .cloned()
+            .collect();
+        if extras.is_empty() {
+            return;
+        }
+        w::caption(ui, t, t!("Editions & Bundles"));
+        ui.add_space(4.0);
+        for opt in extras {
+            w::card(t).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing.x = 8.0;
+                            ui.label(w::text_semibold(&opt.name, 14.5, t.text));
+                            if opt.bundle_id.is_some() {
+                                w::pill(ui, t!("Bundle"), t.accent, t.accent.gamma_multiply(0.16));
+                            }
+                        });
+                    });
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        if let Some(bundle_id) = opt.bundle_id {
+                            if w::button(ui, t, Some(icons::CART), t!("Add to cart"), w::Kind::Primary, w::Size::Sm).clicked() {
+                                ctx.send(Command::CartAddBundle { bundle_id });
+                                ctx.toast(t!("Added to cart"));
+                            }
+                            if w::button(ui, t, Some(icons::EXTERNAL), t!("Bundle info"), w::Kind::Ghost, w::Size::Sm).clicked() {
+                                crate::links::open_http(&format!("https://store.steampowered.com/bundle/{bundle_id}/"));
+                            }
+                        } else if let Some(pkg) = opt.package_id {
+                            if w::button(ui, t, Some(icons::CART), t!("Add to cart"), w::Kind::Primary, w::Size::Sm).clicked() {
+                                let price = opt.formatted_final.clone().map(|p| (p, opt.formatted_original.clone(), opt.discount_pct));
+                                self.add_to_cart(ctx, id, pkg, &opt.name, price, owned);
+                            }
+                        }
+                        if let Some(p) = &opt.formatted_final {
+                            w::price_tag(ui, t, p, opt.formatted_original.as_deref(), opt.discount_pct);
+                        }
+                    });
+                });
+            });
+            ui.add_space(6.0);
+        }
+        ui.add_space(6.0);
+    }
+
     /// Steam's "Added to your cart!" window: every copy of this game in the
     /// cart, each for the account or a gift, with Add and Remove.
     pub(super) fn cart_popup_ui(&mut self, ui: &mut Ui, t: &Theme, ctx: &mut Ctx) {

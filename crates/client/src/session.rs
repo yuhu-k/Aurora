@@ -1800,6 +1800,7 @@ async fn online(
                 }),
                 Some(Command::LoadCart) => st.load_cart(sink),
                 Some(Command::CartAdd { package_id, gift, gift_to }) => st.cart_add(package_id, gift, gift_to, sink),
+                Some(Command::CartAddBundle { bundle_id }) => st.cart_add_bundle(bundle_id, sink),
                 Some(Command::CartModify { line_item_id, gift, gift_to }) => st.cart_modify(line_item_id, gift, gift_to, sink),
                 Some(Command::RequestFreeLicense { app_id }) => {
                     let (conn, sink) = (conn.clone(), sink.clone());
@@ -2786,6 +2787,31 @@ impl Online {
                     if !added {
                         tracing::warn!("cart: package {package_id} not added (line items {:?})", r.line_item_ids);
                         sink(Event::StoreError("Steam didn't add it to your cart. It may not be sold in your region, or gifting it isn't allowed.".into()));
+                    }
+                    sink(Event::Cart(lines));
+                }
+                Err(e) => sink(Event::StoreError(format!("Couldn't add it to your cart: {e}"))),
+            }
+        });
+    }
+
+    fn cart_add_bundle(&self, bundle_id: u32, sink: &Sink) {
+        let (conn, sink, country) = (self.conn.clone(), sink.clone(), self.cart_country());
+        tokio::spawn(async move {
+            use proto::webui::*;
+            let item = CAccountCartAddItemsToCartRequestItemToAdd {
+                bundleid: Some(bundle_id),
+                flags: Some(AccountCartLineItemFlags { is_gift: Some(false), is_private: None }),
+                ..Default::default()
+            };
+            let req = CAccountCartAddItemsToCartRequest { user_country: country, items: vec![item], ..Default::default() };
+            match conn.call::<_, CAccountCartAddItemsToCartResponse>("AccountCart.AddItemsToCart#1", &req).await {
+                Ok(r) => {
+                    let lines = cart_lines(r.cart);
+                    let added = !r.line_item_ids.is_empty() && lines.iter().any(|l| r.line_item_ids.contains(&l.line_item_id));
+                    if !added {
+                        tracing::warn!("cart: bundle {bundle_id} not added (line items {:?})", r.line_item_ids);
+                        sink(Event::StoreError("Steam didn't add it to your cart. It may not be sold in your region, or you already own everything in it.".into()));
                     }
                     sink(Event::Cart(lines));
                 }

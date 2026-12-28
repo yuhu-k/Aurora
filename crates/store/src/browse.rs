@@ -48,6 +48,17 @@ pub struct Trailer {
     pub hls: Option<String>,
 }
 
+#[derive(Debug, Clone)]
+pub struct PurchaseOption {
+    pub package_id: Option<u32>,
+    pub bundle_id: Option<u32>,
+    pub name: String,
+    pub formatted_final: Option<String>,
+    pub formatted_original: Option<String>,
+    pub discount_pct: u8,
+    pub bundle_discount_pct: u8,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct BrowseInfo {
     pub app_id: AppId,
@@ -57,6 +68,8 @@ pub struct BrowseInfo {
     pub content_descriptors: Vec<u32>,
     /// The developer's "AI Generated Content Disclosure" text, if any.
     pub ai_notes: Option<String>,
+    /// All available editions (packages) and dynamic bundles for this app.
+    pub purchase_options: Vec<PurchaseOption>,
 }
 
 #[derive(Debug, Clone)]
@@ -78,7 +91,7 @@ impl StoreClient {
         let input = serde_json::json!({
             "ids": ids.iter().map(|id| serde_json::json!({ "appid": id })).collect::<Vec<_>>(),
             "context": { "language": self.language, "country_code": self.country.to_uppercase() },
-            "data_request": { "include_reviews": true, "include_tag_count": 12, "include_trailers": true, "include_extra_details": ai_notes }
+            "data_request": { "include_reviews": true, "include_tag_count": 12, "include_trailers": true, "include_extra_details": ai_notes, "include_all_purchase_options": true }
         });
         let req = self.http.get(format!("{API}/IStoreBrowseService/GetItems/v1/")).query(&[("input_json", input.to_string())]);
         let resp: Envelope<RawItems> = self.cached_json(req, crate::DETAILS_FOR).await?;
@@ -259,6 +272,22 @@ struct RawItem {
     #[serde(default)]
     content_descriptorids: Vec<u32>,
     extra_details: Option<RawExtraDetails>,
+    #[serde(default)]
+    purchase_options: Vec<RawPurchaseOption>,
+}
+
+#[derive(Deserialize)]
+struct RawPurchaseOption {
+    packageid: Option<u32>,
+    bundleid: Option<u32>,
+    #[serde(default)]
+    purchase_option_name: String,
+    formatted_final_price: Option<String>,
+    formatted_original_price: Option<String>,
+    #[serde(default)]
+    discount_pct: u32,
+    #[serde(default)]
+    bundle_discount_pct: u32,
 }
 
 #[derive(Deserialize)]
@@ -331,6 +360,20 @@ impl From<RawItem> for BrowseInfo {
             })
             .collect();
         let ai_notes = r.extra_details.and_then(|e| e.content_survey_ai_notes).map(|n| n.trim().to_string()).filter(|n| !n.is_empty());
+        let purchase_options = r
+            .purchase_options
+            .into_iter()
+            .filter(|o| (o.packageid.is_some() || o.bundleid.is_some()) && !o.purchase_option_name.trim().is_empty())
+            .map(|o| PurchaseOption {
+                package_id: o.packageid,
+                bundle_id: o.bundleid,
+                name: o.purchase_option_name.trim().to_string(),
+                formatted_final: o.formatted_final_price.filter(|s| !s.is_empty()),
+                formatted_original: o.formatted_original_price.filter(|s| !s.is_empty()),
+                discount_pct: o.discount_pct.min(100) as u8,
+                bundle_discount_pct: o.bundle_discount_pct.min(100) as u8,
+            })
+            .collect();
         BrowseInfo {
             app_id: r.appid,
             reviews: r.reviews.and_then(|r| r.summary_filtered).filter(|s| s.review_count > 0).map(|s| Reviews {
@@ -343,6 +386,7 @@ impl From<RawItem> for BrowseInfo {
             trailers,
             content_descriptors: r.content_descriptorids,
             ai_notes,
+            purchase_options,
         }
     }
 }
