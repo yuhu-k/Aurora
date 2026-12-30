@@ -561,7 +561,10 @@ impl Library {
         // depots are (an update keeps those; ticking adds, unticking removes).
         let on_disk: Vec<local::manage::InstalledDepot> = installed.map(local::manage::installed_depots).unwrap_or_default();
         let has_content = |d: AppId| owned.is_some_and(|o| o.depots.iter().any(|x| x.dlc_app == Some(d)));
-        let is_installed = |d: AppId| on_disk.iter().any(|x| x.dlc_app == Some(d));
+        let is_installed = |d: AppId| {
+            on_disk.iter().any(|x| x.dlc_app == Some(d))
+                || owned.is_some_and(|o| o.depots.iter().any(|x| x.dlc_app == Some(d) && on_disk.iter().any(|od| od.depot == x.id)))
+        };
         egui::Frame::new().fill(t.surface).corner_radius(t.corner_small()).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {

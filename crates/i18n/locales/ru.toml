@@ -2861,3 +2861,5 @@
 "Added to cart" = "Добавлено в корзину"
 "Owned {have}/{total}" = "В библиотеке {have}/{total}"
 "Includes {n} items: {list}" = "Включает {n} товаров: {list}"
+"Manage my DLC" = "Управление доп. контентом"
+"Download DLC ({n})" = "Загрузить DLC ({n})"

@@ -179,6 +179,9 @@ struct Saved {
     /// Kept across restarts so a shortcut still appears if the app was
     /// closed during the download.
     pending_shortcuts: BTreeMap<AppId, std::path::PathBuf>,
+    /// Owned DLC app IDs already seen for this account, so newly acquired DLC
+    /// for an installed game can be enabled and queued automatically.
+    known_dlc: Option<(u64, BTreeSet<AppId>)>,
 }
 
 pub(crate) use news::Reader;
@@ -307,8 +310,8 @@ pub struct Library {
     dialog: Option<Dialog>,
     /// Games being uninstalled in the background: (name, progress, result).
     uninstalling: HashMap<AppId, Uninstalling>,
-    /// Installed build and branch per game, read from disk now and then.
-    builds: HashMap<AppId, (std::time::Instant, u64, String)>,
+    /// Installed build, branch, depot IDs and DLC app IDs per game, read from disk now and then.
+    builds: HashMap<AppId, (std::time::Instant, u64, String, HashSet<u32>, HashSet<AppId>)>,
     reports: HashMap<AppId, VerifyReport>,
     pending: Option<String>,
     events: HashMap<AppId, news::EventsSlot>,
@@ -330,6 +333,8 @@ pub struct Library {
     dragging_game: Option<(AppId, String)>,
     /// See `Saved::collections_base`.
     collections_base: Option<(u64, client::collections::Collections)>,
+    /// See `Saved::known_dlc`.
+    known_dlc: Option<(u64, BTreeSet<AppId>)>,
     /// Signed-in account (collections belong to it).
     account: Option<u64>,
     /// Steam's collections were read this session, so changes can go up.
@@ -511,6 +516,7 @@ impl Extension for Library {
             }
             client::Event::Apps(_) => {
                 self.send_cloud_settings(ctx);
+                self.sync_new_dlc(ctx);
                 self.auto_update(ctx);
             }
             client::Event::GameStopped { .. } => self.auto_update(ctx),
@@ -563,6 +569,7 @@ impl Extension for Library {
                 self.seen_finished.insert(*app_id);
                 match result {
                     Ok(_) => {
+                        self.builds.remove(app_id);
                         ctx.toast(t!("{name} is ready to play", name = ctx.state.app_name(*app_id).unwrap_or_default()));
                         ctx.act(extensions::Action::ReloadLocal);
                         self.shortcut_for_finished(ctx, *app_id);
@@ -724,6 +731,7 @@ impl Extension for Library {
             collections_base: self.collections_base.clone(),
             through_steam: self.through_steam,
             pending_shortcuts: self.shortcut_after_install.clone(),
+            known_dlc: self.known_dlc.clone(),
         })
         .ok()
     }
@@ -750,6 +758,7 @@ impl Extension for Library {
         self.recent_order = saved.recent_order;
         self.sidebar_grouping = saved.sidebar_grouping.or_else(|| saved.recent_order.then_some(themes::LibraryGrouping::LastPlayed));
         self.collections_base = saved.collections_base;
+        self.known_dlc = saved.known_dlc;
         self.through_steam = saved.through_steam;
         client::launch_through_steam(self.through_steam);
         self.sync_controller_overrides();
@@ -1281,6 +1290,63 @@ impl Library {
     fn set_whats_new_enabled(&self, enabled: bool) {
         if let Some(flags) = &self.flags {
             flags.lock().unwrap().show_whats_new = enabled;
+        }
+    }
+
+    /// Detect newly acquired DLC for already-installed games: enable them and
+    /// queue a download automatically when auto-updates are enabled (like Steam).
+    fn sync_new_dlc(&mut self, ctx: &mut Ctx) {
+        let Some(apps) = ctx.state.apps.as_ref() else { return };
+        let uid = ctx.state.steam_id;
+        if uid == 0 || apps.is_empty() {
+            return;
+        }
+        let current: Vec<(AppId, AppId)> = apps
+            .values()
+            .filter_map(|a| (a.is_dlc()).then_some(a.parent.map(|p| (a.app_id, p))).flatten())
+            .collect();
+        let all_ids: BTreeSet<AppId> = current.iter().map(|&(d, _)| d).collect();
+        let Some((seen_uid, seen)) = self.known_dlc.as_mut().filter(|(u, _)| *u == uid) else {
+            self.known_dlc = Some((uid, all_ids));
+            return;
+        };
+        let _ = seen_uid;
+        let new_dlc: Vec<(AppId, AppId)> = current.into_iter().filter(|(d, _)| seen.insert(*d)).collect();
+        if new_dlc.is_empty() {
+            return;
+        }
+        let auto_on = self.flags.as_ref().is_some_and(|f| f.lock().unwrap().auto_updates);
+        let mut to_queue: BTreeMap<AppId, std::path::PathBuf> = BTreeMap::new();
+        for (dlc_id, parent_id) in new_dlc {
+            let Some(g) = ctx.local.games.iter().find(|g| g.app_id == parent_id) else { continue };
+            let Some(owned) = apps.get(&parent_id) else { continue };
+            let has_content = owned.depots.iter().any(|x| x.dlc_app == Some(dlc_id));
+            if !has_content {
+                continue;
+            }
+            let on_disk = local::manage::installed_depots(g);
+            let installed_already = on_disk.iter().any(|od| {
+                od.dlc_app == Some(dlc_id) || owned.depots.iter().any(|x| x.dlc_app == Some(dlc_id) && x.id == od.depot)
+            });
+            if installed_already {
+                continue;
+            }
+            let s = self.games.entry(parent_id).or_default();
+            if s.disabled_dlc.contains(&dlc_id) {
+                continue;
+            }
+            s.enabled_dlc.insert(dlc_id);
+            self.builds.remove(&parent_id);
+            if auto_on && s.auto_update != 1 {
+                to_queue.entry(parent_id).or_insert_with(|| g.library.clone());
+            }
+        }
+        for (parent_id, lib) in to_queue {
+            let busy = ctx.state.downloads.get(&parent_id).is_some_and(|d| !matches!(d.phase, model::DownloadPhase::Done | model::DownloadPhase::Failed))
+                || ctx.state.download_queue.contains(&parent_id);
+            if !busy {
+                self.queue_install(ctx, parent_id, Some(lib));
+            }
         }
     }
 
@@ -3100,9 +3166,58 @@ impl Library {
         if dlc.is_empty() {
             return;
         }
+        let installed = ctx.local.games.iter().find(|g| g.app_id == id).cloned();
+        let owned = ctx.state.apps.as_ref().and_then(|a| a.get(&id)).cloned();
+        if let Some(g) = &installed {
+            self.refresh_disk_state(g);
+        }
+        let (on_disk_depots, on_disk_dlc) = self
+            .builds
+            .get(&id)
+            .map(|(_, _, _, depots, dlcs)| (depots.clone(), dlcs.clone()))
+            .unwrap_or_default();
+        let has_content = |d: AppId| owned.as_ref().is_some_and(|o| o.depots.iter().any(|x| x.dlc_app == Some(d)));
+        let is_installed = |d: AppId| {
+            on_disk_dlc.contains(&d)
+                || owned.as_ref().is_some_and(|o| o.depots.iter().any(|x| x.dlc_app == Some(d) && on_disk_depots.contains(&x.id)))
+        };
+        let missing_dlc: Vec<AppId> = if installed.is_some() {
+            let disabled = self.games.get(&id).map(|g| &g.disabled_dlc);
+            ctx.state
+                .apps
+                .as_ref()
+                .map(|a| {
+                    a.values()
+                        .filter(|d| d.is_dlc() && d.parent == Some(id))
+                        .map(|d| d.app_id)
+                        .filter(|&d| has_content(d) && !is_installed(d) && !disabled.is_some_and(|s| s.contains(&d)))
+                        .collect()
+                })
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let busy = ctx.state.downloads.get(&id).is_some_and(|d| !matches!(d.phase, model::DownloadPhase::Done | model::DownloadPhase::Failed))
+            || ctx.state.download_queue.contains(&id);
+        let mut queue_missing = false;
+        let mut open_dlc_props = false;
         egui::Frame::new().fill(t.surface).stroke(Stroke::new(1.0, t.accent_2.gamma_multiply(0.5))).corner_radius(t.corner()).inner_margin(Margin::same(12)).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(w::text_bold(t!("YOUR DLC ({n})", n = dlc.len()), 12.0, t.text_dim));
+            ui.horizontal(|ui| {
+                ui.label(w::text_bold(t!("YOUR DLC ({n})", n = dlc.len()), 12.0, t.text_dim));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if w::button(ui, t, Some(icons::GEAR), t!("Manage my DLC"), w::Kind::Secondary, w::Size::Sm).clicked() {
+                        open_dlc_props = true;
+                    }
+                    if installed.is_some()
+                        && !missing_dlc.is_empty()
+                        && !busy
+                        && w::button(ui, t, Some(icons::DOWNLOAD), &t!("Download DLC ({n})", n = missing_dlc.len()), w::Kind::Primary, w::Size::Sm).clicked()
+                    {
+                        queue_missing = true;
+                    }
+                });
+            });
             ui.add_space(6.0);
             egui::ScrollArea::horizontal().id_salt(("dlc", id)).show(ui, |ui| {
                 ui.horizontal(|ui| {
@@ -3125,8 +3240,15 @@ impl Library {
                             }
                         }
                         let off = self.games.get(&id).is_some_and(|g| g.disabled_dlc.contains(d));
-                        if off {
-                            ui.painter().rect_filled(r, t.corner_small(), Color32::from_black_alpha(150));
+                        let not_downloaded = installed.is_some() && has_content(*d) && !is_installed(*d);
+                        if off || not_downloaded {
+                            ui.painter().rect_filled(r, t.corner_small(), Color32::from_black_alpha(140));
+                            let pill_text = t!("Not installed").to_string();
+                            let galley = ui.painter().layout_no_wrap(pill_text, w::font_semibold(10.5), Color32::WHITE);
+                            let pw = galley.size().x + 12.0;
+                            let pill = egui::Rect::from_min_size(egui::pos2(r.right() - pw - 6.0, r.top() + 6.0), vec2(pw, 18.0));
+                            ui.painter().rect_filled(pill, 4.0, Color32::from_black_alpha(200));
+                            ui.painter().galley(egui::pos2(pill.left() + 6.0, pill.center().y - galley.size().y / 2.0), galley, Color32::WHITE);
                         }
                         if resp.on_hover_text(name).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                             ctx.navigate("store", Some(format!("app:{d}")));
@@ -3135,6 +3257,17 @@ impl Library {
                 });
             });
         });
+        if open_dlc_props {
+            self.props = Some(props::Props { app: id, tab: props::PropTab::Dlc, ..Default::default() });
+        }
+        if queue_missing && let Some(g) = installed {
+            let s = self.games.entry(id).or_default();
+            for &d in &missing_dlc {
+                s.disabled_dlc.remove(&d);
+                s.enabled_dlc.insert(d);
+            }
+            self.queue_install(ctx, id, Some(g.library));
+        }
         ui.add_space(16.0);
     }
 
@@ -3802,21 +3935,46 @@ impl Library {
         self.drm_notice(ui, &t, ctx);
     }
 
-    /// Is a newer build of the installed version out? (Cached: it reads the
-    /// game's manifest from disk.)
+    fn refresh_disk_state(&mut self, g: &InstalledGame) {
+        let now = std::time::Instant::now();
+        let stale = self.builds.get(&g.app_id).is_none_or(|(t, _, _, _, _)| now.duration_since(*t).as_secs() > 10);
+        if stale {
+            let (build, branch) = local::manage::installed_build(g);
+            let on_disk = local::manage::installed_depots(g);
+            let depot_ids: HashSet<u32> = on_disk.iter().map(|d| d.depot).collect();
+            let dlc_ids: HashSet<AppId> = on_disk.iter().filter_map(|d| d.dlc_app).collect();
+            self.builds.insert(g.app_id, (now, build, branch, depot_ids, dlc_ids));
+        }
+    }
+
+    /// Is a newer build of the installed version out, or is there an enabled DLC
+    /// waiting to be downloaded? (Cached: it reads the game's manifest from disk.)
     fn needs_update(&mut self, ctx: &Ctx, g: &InstalledGame) -> bool {
         if g.state == model::InstallState::UpdateRequired {
             return true;
         }
-        let now = std::time::Instant::now();
-        let stale = self.builds.get(&g.app_id).is_none_or(|(t, _, _)| now.duration_since(*t).as_secs() > 10);
-        if stale {
-            let (build, branch) = local::manage::installed_build(g);
-            self.builds.insert(g.app_id, (now, build, branch));
+        self.refresh_disk_state(g);
+        let (_, build, branch, depot_ids, dlc_ids) = &self.builds[&g.app_id];
+        let owned = ctx.state.apps.as_ref().and_then(|a| a.get(&g.app_id));
+        let latest = owned.and_then(|o| o.branches.iter().find(|b| &b.name == branch)).map(|b| b.build_id).unwrap_or(0);
+        if *build != 0 && latest != 0 && latest != *build {
+            return true;
         }
-        let (_, build, branch) = &self.builds[&g.app_id];
-        let latest = ctx.state.apps.as_ref().and_then(|a| a.get(&g.app_id)).and_then(|o| o.branches.iter().find(|b| &b.name == branch)).map(|b| b.build_id).unwrap_or(0);
-        *build != 0 && latest != 0 && latest != *build
+        if let (Some(o), Some(s)) = (owned, self.games.get(&g.app_id)) {
+            let apps = ctx.state.apps.as_ref();
+            for &dlc in &s.enabled_dlc {
+                if s.disabled_dlc.contains(&dlc) || !apps.is_some_and(|a| a.contains_key(&dlc)) {
+                    continue;
+                }
+                let has_content = o.depots.iter().any(|x| x.dlc_app == Some(dlc));
+                let installed_already = dlc_ids.contains(&dlc)
+                    || o.depots.iter().any(|x| x.dlc_app == Some(dlc) && depot_ids.contains(&x.id));
+                if has_content && !installed_already {
+                    return true;
+                }
+            }
+        }
+        false
     }
 
     pub(crate) fn launch_args_for(&self, id: AppId) -> client::LaunchArgs {
